@@ -1,135 +1,206 @@
+"""Annex 7: count the stable intervals of a solar + battery + grid microgrid.
+
+Input folder (default ``Annex7-20260415/`` next to this script) with
+``solar.csv`` (interval, output), ``grid.csv`` (interval, limit, co2_factor),
+``battery.csv`` (capacity, max_charge, max_discharge, initial_charge,
+min_safe_level) and ``buildings.csv`` (id, type, interval, base, flex,
+priority).
+
+For each of the 96 intervals the load (base load plus flexible load) is
+covered in the order solar -> battery -> grid. If that is not enough, the
+flexible load of building types L and C is curtailed, lowest priority value
+first. An interval is stable when the load is covered, the battery stays at or
+above its safe level, and the grid CO2 penalty does not exceed the limit.
+
+All numbers are parsed from their decimal text into ``fractions.Fraction`` so
+that energy balances are exact; with floats, a load that is covered exactly
+could leave a residue such as 2e-14 and be reported as unmet, and the result
+depended on the summation order (Python 3.12 changed ``sum()`` for floats).
+
+The script prints the number of stable intervals.
+"""
+
+from __future__ import annotations
+
+import argparse
 import csv
 import math
-import os
 import sys
 from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from fractions import Fraction
+from pathlib import Path
 
-# File paths
-BASE = 'Annex7-20260415/'
-SOLAR = BASE + 'solar.csv'
-BUILDINGS = BASE + 'buildings.csv'
-BATTERY = BASE + 'battery.csv'
-GRID = BASE + 'grid.csv'
-
-# Policy
+DEFAULT_DATA_DIR = Path(__file__).resolve().parent / "Annex7-20260415"
+N_INTERVALS = 96
 PENALTY_LIMIT = 30
+PENALTY_GRID_SHARE = Fraction(4, 5)  # penalty applies above 80% of the grid limit
+CURTAILABLE_TYPES = ("L", "C")
+MANDATORY_FLEX_TYPES = ("M", "D")
 
-# Read solar
-solar = [0] * 97
-with open(SOLAR, encoding='utf-8') as f:
-    next(f)
-    for line in f:
-        idx, val = line.strip().split(',')
-        solar[int(idx)] = float(val)
 
-# Read grid
-grid_limit = [0] * 97
-co2_factor = [0] * 97
-with open(GRID, encoding='utf-8') as f:
-    next(f)
-    for line in f:
-        idx, lim, co2 = line.strip().split(',')
-        grid_limit[int(idx)] = float(lim)
-        co2_factor[int(idx)] = float(co2)
+@dataclass
+class Battery:
+    capacity: Fraction
+    max_charge: Fraction
+    max_discharge: Fraction
+    level: Fraction
+    min_safe: Fraction
 
-# Read battery
-if not os.path.exists(BATTERY):
-    print(f"Xato: {BATTERY} topilmadi!")
-    sys.exit(1)
+    def available_discharge(self, needed: Fraction) -> Fraction:
+        """Energy the battery can supply now without going below the safe level."""
+        headroom = self.level - self.min_safe if self.level > self.min_safe else Fraction(0)
+        return max(min(needed, self.max_discharge, headroom), Fraction(0))
 
-with open(BATTERY, encoding='utf-8') as f:
-    reader = csv.DictReader(f)
-    try:
-        row = next(reader)
-        cap = float(row['capacity'])
-        max_ch = float(row['max_charge'])
-        max_dch = float(row['max_discharge'])
-        init_ch = float(row['initial_charge'])
-        min_safe = float(row['min_safe_level'])
-    except StopIteration:
-        print("Xato: Battery fayli bo'sh!")
-        sys.exit(1)
-    except KeyError as e:
-        print(f"Xato: Battery faylida ustun topilmadi: {e}")
-        sys.exit(1)
+    def update(self, excess_solar: Fraction, discharged: Fraction) -> None:
+        """Charge from excess solar, subtract the discharged energy, cap at capacity."""
+        self.level += min(excess_solar, self.max_charge, self.capacity - self.level)
+        self.level -= discharged
+        self.level = min(self.level, self.capacity)
 
-# Read buildings
-# For each interval, collect all loads
-interval_loads = defaultdict(list)
-with open(BUILDINGS, encoding='utf-8') as f:
-    next(f)
-    for line in f:
-        b_id, b_type, interval, base, flex, priority = line.strip().split(',')
-        interval = int(interval)
-        interval_loads[interval].append({
-            'id': b_id,
-            'type': b_type,
-            'base': float(base),
-            'flex': float(flex),
-            'priority': int(priority)
-        })
 
-stable_count = 0
-battery = init_ch
-for t in range(1, 97):
-    # 1. Calculate total mandatory and flexible loads
-    base_total = 0
-    flex_LC = []  # (priority, flex_load) for L and C
-    flex_MD = 0   # sum for M and D (must be fully served)
-    for b in interval_loads[t]:
-        base_total += b['base']
-        if b['type'] in ('L', 'C'):
-            if b['flex'] > 0:
-                flex_LC.append((b['priority'], b['flex']))
-        elif b['type'] in ('M', 'D'):
-            flex_MD += b['flex']
-    flex_LC.sort()  # increasing priority
-    flex_total = sum(f for _, f in flex_LC) + flex_MD
-    total_load = base_total + flex_total
-    # 2. Use solar first
-    solar_used = min(solar[t], total_load)
+@dataclass(frozen=True)
+class Building:
+    id: str
+    type: str
+    base: Fraction
+    flex: Fraction
+    priority: int
+
+
+@dataclass
+class Inputs:
+    solar: list[Fraction]
+    grid_limit: list[Fraction]
+    co2_factor: list[Fraction]
+    battery: Battery
+    loads: dict[int, list[Building]] = field(default_factory=dict)
+
+
+def _data_rows(path: Path) -> list[list[str]]:
+    """Return the non-empty data rows of a CSV file (header skipped)."""
+    if not path.exists():
+        raise FileNotFoundError(f"input file not found: {path}")
+    with path.open(encoding="utf-8", newline="") as f:
+        rows = [row for row in csv.reader(f) if row]
+    return rows[1:]
+
+
+def _interval(text: str) -> int:
+    value = int(text)
+    if not 0 <= value <= N_INTERVALS:
+        raise ValueError(f"interval {value} outside 0..{N_INTERVALS}")
+    return value
+
+
+def load_inputs(data_dir: Path) -> Inputs:
+    solar = [Fraction(0)] * (N_INTERVALS + 1)
+    for idx, value in _data_rows(data_dir / "solar.csv"):
+        solar[_interval(idx)] = Fraction(value)
+
+    grid_limit = [Fraction(0)] * (N_INTERVALS + 1)
+    co2_factor = [Fraction(0)] * (N_INTERVALS + 1)
+    for idx, limit, co2 in _data_rows(data_dir / "grid.csv"):
+        grid_limit[_interval(idx)] = Fraction(limit)
+        co2_factor[_interval(idx)] = Fraction(co2)
+
+    battery_path = data_dir / "battery.csv"
+    if not battery_path.exists():
+        raise FileNotFoundError(f"input file not found: {battery_path}")
+    with battery_path.open(encoding="utf-8", newline="") as f:
+        row = next(csv.DictReader(f), None)
+    if row is None:
+        raise ValueError(f"{battery_path} has no data row")
+    battery = Battery(
+        capacity=Fraction(row["capacity"]),
+        max_charge=Fraction(row["max_charge"]),
+        max_discharge=Fraction(row["max_discharge"]),
+        level=Fraction(row["initial_charge"]),
+        min_safe=Fraction(row["min_safe_level"]),
+    )
+
+    loads: dict[int, list[Building]] = defaultdict(list)
+    for b_id, b_type, interval, base, flex, priority in _data_rows(data_dir / "buildings.csv"):
+        loads[int(interval)].append(
+            Building(b_id, b_type, Fraction(base), Fraction(flex), int(priority))
+        )
+    return Inputs(solar, grid_limit, co2_factor, battery, dict(loads))
+
+
+def is_stable_interval(
+    t: int, inputs: Inputs, battery: Battery, discharge_on_failure: bool = True
+) -> bool:
+    """Simulate interval ``t``, update ``battery`` in place and return stability.
+
+    ``discharge_on_failure=False`` reproduces the original script, which did not
+    subtract the energy drawn from the battery in intervals that end up
+    unstable (see the README, "Known limitations").
+    """
+    buildings = inputs.loads.get(t, [])
+    base_total = sum(b.base for b in buildings)
+    curtailable = sorted(
+        (b.priority, b.flex) for b in buildings if b.type in CURTAILABLE_TYPES and b.flex > 0
+    )
+    mandatory_flex = sum(b.flex for b in buildings if b.type in MANDATORY_FLEX_TYPES)
+    total_load = base_total + (sum(f for _, f in curtailable) + mandatory_flex)
+
+    solar_used = min(inputs.solar[t], total_load)
     remaining = total_load - solar_used
-    # 3. Use battery next
-    battery_used = min(remaining, max_dch, battery - min_safe if battery > min_safe else 0)
-    battery_used = max(battery_used, 0)
+    battery_used = battery.available_discharge(remaining)
     remaining -= battery_used
-    # 4. Use grid next
-    grid_used = min(remaining, grid_limit[t])
+    grid_used = min(remaining, inputs.grid_limit[t])
     remaining -= grid_used
-    # 5. If still insufficient, curtail flexible load (L, C only, by increasing priority)
-    flex_shed = 0
-    if remaining > 0 and flex_LC:
-        for i, (prio, flex) in enumerate(flex_LC):
-            shed = min(remaining, flex)
-            flex_LC[i] = (prio, flex - shed)
-            flex_shed += shed
-            remaining -= shed
-            if remaining <= 0:
-                break
-    # 6. If still insufficient, check if mandatory load is unmet
-    if remaining > 0:
-        # Not stable
-        # Update battery (charge if excess solar)
-        excess_solar = solar[t] - solar_used
-        battery_charge = min(excess_solar, max_ch, cap - battery)
-        battery += battery_charge
-        battery = min(battery, cap)
-        continue
-    # 7. Update battery (charge if excess solar)
-    excess_solar = solar[t] - solar_used
-    battery_charge = min(excess_solar, max_ch, cap - battery)
-    battery += battery_charge
-    battery -= battery_used
-    battery = min(battery, cap)
-    # 8. Check battery safe level
-    if battery < min_safe:
-        continue
-    # 9. Penalty if grid_used > 80% grid_limit
+
+    # Curtail flexible L/C load, lowest priority value first.
+    for _, flex in curtailable:
+        if remaining <= 0:
+            break
+        remaining -= min(remaining, flex)
+
+    excess_solar = inputs.solar[t] - solar_used
+    if remaining > 0:  # load not covered
+        battery.update(excess_solar, battery_used if discharge_on_failure else Fraction(0))
+        return False
+
+    battery.update(excess_solar, battery_used)
+    if battery.level < battery.min_safe:
+        return False
     penalty = 0
-    if grid_used > 0.8 * grid_limit[t]:
-        penalty = math.ceil((grid_used * co2_factor[t]) / 3)
-    if penalty > PENALTY_LIMIT:
-        continue
-    # 10. If all conditions met, interval is stable
-    stable_count += 1
-print(stable_count)
+    if grid_used > PENALTY_GRID_SHARE * inputs.grid_limit[t]:
+        penalty = math.ceil((grid_used * inputs.co2_factor[t]) / 3)
+    return penalty <= PENALTY_LIMIT
+
+
+def count_stable_intervals(inputs: Inputs, discharge_on_failure: bool = True) -> int:
+    battery = Battery(**vars(inputs.battery))  # do not mutate the loaded state
+    return sum(
+        is_stable_interval(t, inputs, battery, discharge_on_failure)
+        for t in range(1, N_INTERVALS + 1)
+    )
+
+
+def solve(data_dir: Path, discharge_on_failure: bool = True) -> int:
+    return count_stable_intervals(load_inputs(data_dir), discharge_on_failure)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Annex 7 energy solver")
+    parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
+    parser.add_argument(
+        "--legacy-unstable-battery",
+        action="store_true",
+        help="reproduce the original behaviour: do not discharge the battery "
+        "in intervals that end up unstable",
+    )
+    args = parser.parse_args(argv)
+    try:
+        print(solve(args.data_dir, discharge_on_failure=not args.legacy_unstable_battery))
+    except (FileNotFoundError, ValueError, KeyError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

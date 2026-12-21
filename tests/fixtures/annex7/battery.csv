@@ -1,0 +1,2 @@
+capacity,max_charge,max_discharge,initial_charge,min_safe_level
+100,20,30,50,10
