@@ -1,0 +1,29 @@
+# Tool configuration only; the scripts are run directly (see README.md).
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+    "extract_dates_from_exe",
+    "find_a26",
+    "find_caesar_key",
+    "find_youngest_employee",
+    "main",
+    "solve_Annex6",
+    "solve_Annex7",
+    "solve_virus_detection",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
+
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*"]
