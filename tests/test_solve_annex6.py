@@ -21,7 +21,7 @@ def test_shortest_paths_prefer_lower_co2_on_equal_distance(problem):
     assert "X1" not in costs  # no road
 
 
-def test_shortest_paths_skip_stale_entries():
+def test_shortest_paths_update_a_node_reached_later_by_a_shorter_path():
     graph = {
         "s": [("a", Fraction(5), Fraction(0)), ("b", Fraction(1), Fraction(0))],
         "b": [("a", Fraction(1), Fraction(0))],

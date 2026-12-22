@@ -7,8 +7,12 @@ def test_extract_strings_like_unix_strings():
 
 
 def test_find_dates_sorted_and_unique():
-    data = b"MZ\x00\x00built 15.04.2026\x00\x90x01.02.2003y\x00again 15.04.2026\x00 1.2.2003 "
-    assert extract.find_dates(data) == ["15.04.2026"]  # 'x01.02.2003y' has no word boundary
+    data = (
+        b"MZ\x00\x00built 15.04.2026\x00\x90x01.02.2003y\x00again 15.04.2026\x00 1.2.2003 "
+        b"\x00first 03.01.2026\x00"
+    )
+    # 'x01.02.2003y' has no word boundary and '1.2.2003' has single digits.
+    assert extract.find_dates(data) == ["03.01.2026", "15.04.2026"]
 
 
 def test_cli_reads_given_file(tmp_path, capsys):
