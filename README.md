@@ -1,4 +1,4 @@
-<img width="3508" height="2480" alt="Olympiad certificate of Behruz Maxmudov" src="https://github.com/user-attachments/assets/b288bdc7-f32f-4b64-ad70-9533fbe6d2ac" />
+<img src="docs/diploma_redacted.jpg" alt="Olympiad diploma of Behruz Maxmudov, with the father's name, the rector's signature and the university seal covered" />
 
 # Solutions: IV Open International Internet Olympiad in Informatics of University Students (2026)
 
@@ -9,6 +9,8 @@ This repository contains my solutions for the IV Open International Internet Oly
 Third place, individual ranking (Ashgabat, Turkmenistan, 15–16 April 2026), as a student of the National University of Uzbekistan named after Mirzo Ulugbek.
 
 The diploma was issued by the Yagshygeldi Kakayev International Oil and Gas University, Ministry of Education of Turkmenistan.
+
+The image at the top is a copy of the diploma in which the father's name, the rector's signature and the university seal are covered.
 
 ## Tasks and scripts
 
