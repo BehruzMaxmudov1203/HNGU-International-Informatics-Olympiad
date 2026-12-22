@@ -64,3 +64,11 @@ def test_cli_fails_loudly_on_bundled_sequence(capsys):
 def test_cli_prints_term(capsys):
     assert find_a26.main(["--terms", "0,0,1,1,2,4,7,13,24"]) == 0
     assert capsys.readouterr().out.strip() == "755476"
+
+
+@pytest.mark.parametrize("args", [["--index", "0"], ["--index", "-3"], ["--max-order", "0"]])
+def test_cli_rejects_invalid_arguments(args, capsys):
+    with pytest.raises(SystemExit) as exc:
+        find_a26.main(["--terms", "0,0,1,1,2,4,7,13,24", *args])
+    assert exc.value.code == 2
+    assert "must be >= 1" in capsys.readouterr().err

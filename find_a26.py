@@ -148,6 +148,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--index", type=int, default=TARGET_INDEX, help="1-based term to compute")
     parser.add_argument("--max-order", type=int, default=DEFAULT_MAX_ORDER)
     args = parser.parse_args(argv)
+    if args.index < 1:
+        parser.error("--index is 1-based and must be >= 1")
+    if args.max_order < 1:
+        parser.error("--max-order must be >= 1")
 
     try:
         coefficients = find_recurrence(args.terms, args.max_order)
