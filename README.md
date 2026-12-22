@@ -1,4 +1,4 @@
-<img width="3508" height="2480" alt="Mahmudov-Behruz-Wahhob-ogli" src="https://github.com/user-attachments/assets/b288bdc7-f32f-4b64-ad70-9533fbe6d2ac" />
+<img width="3508" height="2480" alt="Olympiad certificate of Behruz Maxmudov" src="https://github.com/user-attachments/assets/b288bdc7-f32f-4b64-ad70-9533fbe6d2ac" />
 
 # Solutions: IV Open International Internet Olympiad in Informatics of University Students (2026)
 
