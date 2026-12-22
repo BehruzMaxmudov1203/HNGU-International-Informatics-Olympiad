@@ -6,9 +6,9 @@ This repository contains my solutions for the IV Open International Internet Oly
 
 ## Achievement
 
-Third place, individual ranking (Ashgabat, Turkmenistan, April 2026). Represented the National University of Uzbekistan.
+Third place, individual ranking (Ashgabat, Turkmenistan, 15–16 April 2026), as a student of the National University of Uzbekistan named after Mirzo Ulugbek.
 
-The competition was organized by the Oguz Han University of Engineering and Technology of Turkmenistan.
+The diploma was issued by the Yagshygeldi Kakayev International Oil and Gas University, Ministry of Education of Turkmenistan.
 
 ## Tasks and scripts
 
@@ -25,9 +25,11 @@ Each script is standalone. Input files are read from a folder next to the script
 | `extract_dates_from_exe.py` | Find `dd.mm.yyyy` strings in a binary file (read as bytes, never executed) | `File_zip_extracted/Project1.exe` | dates found |
 | `main.py` | Menu that runs any of the scripts above | none | none |
 
-The task statements and input files are not part of this repository (the input folders are listed in `.gitignore`).
+The task statements and input files are not part of this repository (the input folders are listed in `.gitignore`). The code as it was before the December 2026 revision is at commit [`0b25267`](https://github.com/BehruzMaxmudov1203/HNGU-International-Informatics-Olympiad/tree/0b25267).
 
 ## Setup
+
+Requires Python 3.11 or newer (CI tests 3.11 and 3.12).
 
 ```bash
 git clone https://github.com/BehruzMaxmudov1203/HNGU-International-Informatics-Olympiad.git
@@ -65,6 +67,7 @@ The tests use small hand-made inputs in `tests/fixtures/` and temporary files; t
 - **No official expected outputs.** The task statements, the original input files and the official answers are not in the repository, so no script output has been checked against an official answer. The tests check the implemented rules on hand-made inputs.
 - **`find_a26.py`:** no linear recurrence with constant coefficients of order 1 to 3 reproduces all seven terms stored in the script, so the script now exits with an error instead of printing a value. The earlier version fitted a recurrence to three equations without checking it; that recurrence predicts -6019.17 for the seventh term, whose given value is 240233. The rule that defines the sequence has to come from the task statement.
 - **`solve_Annex7.py`:** in an interval whose load stays unmet, the submitted solution does not subtract the energy it would have drawn from the battery. The default keeps that rule; `--discharge-in-unstable-intervals` applies the alternative rule, which subtracts it. Which rule the task intended is not known.
+- **Exact arithmetic:** `solve_Annex6.py` and `solve_Annex7.py` now compute with exact fractions instead of floats. At boundary values, for example a load that solar output covers exactly, results can differ from the float-based version.
 - **`solve_Annex6.py`:** the rules (time windows, round trips, greedy order, CO2 limit of 800) are those of the original solution and have not been re-checked against the statement.
 - **Heuristics:** `find_youngest_employee.py` takes the first date and the first two or three capitalised words of each form; `find_caesar_key.py` assumes the most frequent character is a space.
 
