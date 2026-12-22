@@ -8,16 +8,18 @@ import solve_Annex7 as annex7
 
 def test_fixture_counts(fixtures_dir):
     data = fixtures_dir / "annex7"
-    # Interval 2 is unmet. With the battery discharged in that interval, interval 4
-    # also becomes unmet; the original script (legacy mode) kept that energy.
-    assert annex7.solve(data) == 93
-    assert annex7.solve(data, discharge_on_failure=False) == 94
+    # Interval 2 is unmet. The default (submitted) rule keeps the battery energy of
+    # that interval; with the alternative rule interval 4 also becomes unmet.
+    assert annex7.solve(data) == 94
+    assert annex7.solve(data, discharge_on_failure=True) == 93
 
 
 def test_battery_trace(fixtures_dir):
     inputs = annex7.load_inputs(fixtures_dir / "annex7")
     battery = annex7.Battery(**vars(inputs.battery))
-    stable = [annex7.is_stable_interval(t, inputs, battery) for t in (1, 2)]
+    stable = [
+        annex7.is_stable_interval(t, inputs, battery, discharge_on_failure=True) for t in (1, 2)
+    ]
     assert stable == [True, False]
     assert battery.level == 40  # 50 + 20 charged in t=1, 30 discharged in t=2
 
@@ -66,8 +68,8 @@ def test_interval_out_of_range(tmp_path, fixtures_dir):
 def test_cli(fixtures_dir, capsys):
     data = str(fixtures_dir / "annex7")
     assert annex7.main(["--data-dir", data]) == 0
-    assert annex7.main(["--data-dir", data, "--legacy-unstable-battery"]) == 0
-    assert capsys.readouterr().out.split() == ["93", "94"]
+    assert annex7.main(["--data-dir", data, "--discharge-in-unstable-intervals"]) == 0
+    assert capsys.readouterr().out.split() == ["94", "93"]
 
 
 def test_missing_battery_file(tmp_path, capsys):

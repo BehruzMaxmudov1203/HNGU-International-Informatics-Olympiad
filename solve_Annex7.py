@@ -129,13 +129,14 @@ def load_inputs(data_dir: Path) -> Inputs:
 
 
 def is_stable_interval(
-    t: int, inputs: Inputs, battery: Battery, discharge_on_failure: bool = True
+    t: int, inputs: Inputs, battery: Battery, discharge_on_failure: bool = False
 ) -> bool:
     """Simulate interval ``t``, update ``battery`` in place and return stability.
 
-    ``discharge_on_failure=False`` reproduces the original script, which did not
-    subtract the energy drawn from the battery in intervals that end up
-    unstable (see the README, "Known limitations").
+    By default the battery keeps the energy it would have supplied in an
+    interval whose load stays unmet, as in the submitted solution.
+    ``discharge_on_failure=True`` subtracts that energy instead. Which rule the
+    task intended is not known (see the README, "Known limitations").
     """
     buildings = inputs.loads.get(t, [])
     base_total = sum(b.base for b in buildings)
@@ -172,7 +173,7 @@ def is_stable_interval(
     return penalty <= PENALTY_LIMIT
 
 
-def count_stable_intervals(inputs: Inputs, discharge_on_failure: bool = True) -> int:
+def count_stable_intervals(inputs: Inputs, discharge_on_failure: bool = False) -> int:
     battery = Battery(**vars(inputs.battery))  # do not mutate the loaded state
     return sum(
         is_stable_interval(t, inputs, battery, discharge_on_failure)
@@ -180,7 +181,7 @@ def count_stable_intervals(inputs: Inputs, discharge_on_failure: bool = True) ->
     )
 
 
-def solve(data_dir: Path, discharge_on_failure: bool = True) -> int:
+def solve(data_dir: Path, discharge_on_failure: bool = False) -> int:
     return count_stable_intervals(load_inputs(data_dir), discharge_on_failure)
 
 
@@ -188,14 +189,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Annex 7 energy solver")
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
     parser.add_argument(
-        "--legacy-unstable-battery",
+        "--discharge-in-unstable-intervals",
         action="store_true",
-        help="reproduce the original behaviour: do not discharge the battery "
-        "in intervals that end up unstable",
+        help="alternative rule: also subtract the battery energy drawn in intervals "
+        "whose load stays unmet (the default keeps it, as in the submitted solution)",
     )
     args = parser.parse_args(argv)
     try:
-        print(solve(args.data_dir, discharge_on_failure=not args.legacy_unstable_battery))
+        print(solve(args.data_dir, discharge_on_failure=args.discharge_in_unstable_intervals))
     except (FileNotFoundError, ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

@@ -64,10 +64,10 @@ The tests use small hand-made inputs in `tests/fixtures/` and temporary files; t
 
 - **No official expected outputs.** The task statements, the original input files and the official answers are not in the repository, so no script output has been checked against an official answer. The tests check the implemented rules on hand-made inputs.
 - **`find_a26.py`:** no linear recurrence with constant coefficients of order 1 to 3 reproduces all seven terms stored in the script, so the script now exits with an error instead of printing a value. The earlier version fitted a recurrence to three equations without checking it; that recurrence predicts -6019.17 for the seventh term, whose given value is 240233. The rule that defines the sequence has to come from the task statement.
-- **`solve_Annex7.py`:** the earlier version did not subtract the energy drawn from the battery in intervals whose load stayed unmet. The current version subtracts it; `--legacy-unstable-battery` reproduces the earlier behaviour. Which one matches the task statement is not verified.
+- **`solve_Annex7.py`:** in an interval whose load stays unmet, the submitted solution does not subtract the energy it would have drawn from the battery. The default keeps that rule; `--discharge-in-unstable-intervals` applies the alternative rule, which subtracts it. Which rule the task intended is not known.
 - **`solve_Annex6.py`:** the rules (time windows, round trips, greedy order, CO2 limit of 800) are those of the original solution and have not been re-checked against the statement.
 - **Heuristics:** `find_youngest_employee.py` takes the first date and the first two or three capitalised words of each form; `find_caesar_key.py` assumes the most frequent character is a space.
 
 ## Authorship and AI assistance
 
-The December 2026 revision (exact recurrence check in `find_a26.py`, solver refactoring and the Annex 7 battery fix, removal of local paths and personal-data output, tests, CI and this README) was implemented with an AI coding assistant (Claude); the commits carry a `Co-Authored-By` trailer.
+The December 2026 revision (exact recurrence check in `find_a26.py`, solver refactoring with exact arithmetic and an optional alternative Annex 7 battery rule, removal of local paths and personal-data output, tests, CI and this README) was implemented with an AI coding assistant (Claude); the commits carry a `Co-Authored-By` trailer.
