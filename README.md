@@ -31,7 +31,7 @@ The task statements and input files are not part of this repository (the input f
 
 ## Setup
 
-Requires Python 3.11 or newer (CI tests 3.11 and 3.12).
+Requires Python 3.11 or newer (CI tests 3.11 and 3.12). A separate CI job runs `pip-audit` on the runtime dependencies and fails when any of them has a known vulnerability.
 
 ```bash
 git clone https://github.com/BehruzMaxmudov1203/HNGU-International-Informatics-Olympiad.git

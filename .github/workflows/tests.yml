@@ -29,3 +29,17 @@ jobs:
           ruff format --check .
       - name: Test (pytest with coverage)
         run: pytest --cov --cov-report=term-missing
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install pip-audit
+        run: python -m pip install pip-audit==2.10.1
+      - name: Audit runtime dependencies for known vulnerabilities
+        run: pip-audit -r requirements.txt
