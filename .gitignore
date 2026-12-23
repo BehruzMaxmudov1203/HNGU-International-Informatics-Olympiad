@@ -21,3 +21,11 @@ File_zip_extracted/
 *.zip
 *.exe
 date_candidates.txt
+
+# Test, lint and coverage artifacts
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/

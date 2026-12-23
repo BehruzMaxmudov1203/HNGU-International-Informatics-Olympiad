@@ -1,169 +1,262 @@
+"""Annex 6: count the destinations that can be served under a CO2 limit.
+
+Input folder (default ``Annex6-20260415/`` next to this script) with
+``nodes.csv``, ``roads.csv``, ``vehicles.csv`` and ``demand.csv``.
+
+Model implemented (as in the original solution):
+
+* Shortest paths from the warehouse use only unblocked roads and are ranked by
+  distance first, then by accumulated CO2 (``distance * co2_factor``).
+* All numbers are parsed from their decimal text into ``fractions.Fraction``,
+  so sums and limit checks are exact (no floating-point rounding at limits).
+* A vehicle can serve a demand if it has cooling when medicine is requested,
+  reaches the node before the medicine expires (one-way time), fits all
+  round trips into the node's opening hours, and stays within its fuel limit.
+* For each demand the feasible vehicle with the lowest total CO2 (then the
+  shortest total distance) is chosen.
+* Destinations are then served greedily in the order hospital (H), school (S),
+  residential (R); higher priority first; then lower CO2 and distance, while
+  the cumulative CO2 stays within the limit.
+
+The script prints the number of destinations served.
+"""
+
+from __future__ import annotations
+
+import argparse
 import csv
-import math
 import heapq
-import os
+import math
 import sys
-from collections import defaultdict, deque
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from fractions import Fraction
+from pathlib import Path
 
-# File paths
-BASE = 'Annex6-20260415/'
-NODES = BASE + 'nodes.csv'
-ROADS = BASE + 'roads.csv'
-VEHICLES = BASE + 'vehicles.csv'
-DEMAND = BASE + 'demand.csv'
-POLICY = BASE + 'policy.txt'
+DEFAULT_DATA_DIR = Path(__file__).resolve().parent / "Annex6-20260415"
+DEFAULT_CO2_LIMIT = Fraction(800)
 
-CO2_LIMIT = 800
+# Service order of destination types: lower rank is served first.
+TYPE_RANK = {"H": 0, "S": 1, "R": 2}
+UNKNOWN_TYPE_RANK = 99
 
-# Parse nodes
-nodes = {}
-if not os.path.exists(NODES):
-    print(f"Xato: {NODES} topilmadi!")
-    sys.exit(1)
 
-with open(NODES, encoding='utf-8') as f:
-    reader = csv.DictReader(f)
-    for row in reader:
-        nodes[row['id']] = {
-            'type': row['type'],
-            'open': float(row['open']),
-            'close': float(row['close'])
-        }
+@dataclass(frozen=True)
+class Node:
+    id: str
+    type: str
+    open: Fraction
+    close: Fraction
 
-warehouse_nodes = [k for k, v in nodes.items() if v['type'] == 'W']
-if not warehouse_nodes:
-    print("Xato: Omborda (type 'W') tugun topilmadi!")
-    sys.exit(1)
-warehouse = warehouse_nodes[0]
 
-# Parse roads (only unblocked)
-graph = defaultdict(list)
-co2_map = {}
-with open(ROADS, encoding='utf-8') as f:
-    reader = csv.DictReader(f)
-    for row in reader:
-        if row['blocked'] == '0':
-            a, b = row['from'], row['to']
-            d = float(row['distance'])
-            c = float(row['co2_factor'])
-            graph[a].append((b, d, c))
-            graph[b].append((a, d, c))
-            co2_map[(a, b)] = co2_map[(b, a)] = c
+@dataclass(frozen=True)
+class Vehicle:
+    id: str
+    capacity: Fraction
+    fuel_limit: Fraction
+    speed: Fraction
+    cooling: int
 
-# Parse vehicles
-vehicles = []
-with open(VEHICLES, encoding='utf-8') as f:
-    reader = csv.DictReader(f)
-    for row in reader:
-        vehicles.append({
-            'id': row['id'],
-            'capacity': float(row['capacity']),
-            'fuel_limit': float(row['fuel_limit']),
-            'speed': float(row['speed']),
-            'cooling': int(row['cooling'])
-        })
 
-# Parse demand
-demands = []
-with open(DEMAND, encoding='utf-8') as f:
-    reader = csv.DictReader(f)
-    for row in reader:
-        demands.append({
-            'node': row['node'],
-            'water': float(row['water']),
-            'food': float(row['food']),
-            'med': float(row['med']),
-            'priority': int(row['priority']),
-            'expiry_hours': float(row['expiry_hours'])
-        })
+@dataclass(frozen=True)
+class Demand:
+    node: str
+    water: Fraction
+    food: Fraction
+    med: Fraction
+    priority: int
+    expiry_hours: Fraction
 
-# Dijkstra for shortest path (distance, then co2, then lex)
-def dijkstra(start, end):
-    heap = [(0, 0, [start])]
-    seen = {start: (0, 0)}
-    while heap:
-        dist, co2, path = heapq.heappop(heap)
-        u = path[-1]
-        if u == end:
-            return dist, co2, path
-        for v, d, c in graph[u]:
-            new_dist = dist + d
-            new_co2 = co2 + d * c
-            if v not in seen or (new_dist, new_co2) < seen[v]:
-                seen[v] = (new_dist, new_co2)
-                heapq.heappush(heap, (new_dist, new_co2, path + [v]))
-    return None
+    @property
+    def total(self) -> Fraction:
+        return self.water + self.food + self.med
 
-# Try to serve each demand with each vehicle
-def can_serve(demand, vehicle):
-    node = demand['node']
-    total = demand['water'] + demand['food'] + demand['med']
-    trips = math.ceil(total / vehicle['capacity'])
-    # Cooling required?
-    if demand['med'] > 0 and vehicle['cooling'] != 1:
-        return None
-    # Find shortest path
-    res = dijkstra(warehouse, node)
-    if not res:
-        return None
-    dist, co2, path = res
-    # Expiry constraint
-    if demand['med'] > 0:
-        one_way_time = dist / vehicle['speed']
-        if one_way_time > demand['expiry_hours']:
-            return None
-    # Trip time and working hours
-    trip_time = 2 * (dist / vehicle['speed'])
-    open_t = nodes[node]['open']
-    close_t = nodes[node]['close']
-    # All trips must fit in working hours
-    first_arrival = max(open_t, 0)
-    last_arrival = first_arrival + (trips - 1) * trip_time
-    if last_arrival > close_t:
-        return None
-    # Fuel constraint
-    total_distance = 2 * dist * trips
-    if total_distance > vehicle['fuel_limit']:
-        return None
-    # CO2 for all trips
-    total_co2 = 2 * co2 * trips
-    return {
-        'vehicle': vehicle['id'],
-        'trips': trips,
-        'total_distance': total_distance,
-        'total_co2': total_co2,
-        'priority': demand['priority'],
-        'type': nodes[node]['type'],
-        'node': node
+
+@dataclass(frozen=True)
+class Assignment:
+    node: str
+    type: str
+    vehicle: str
+    trips: int
+    priority: int
+    total_distance: Fraction
+    total_co2: Fraction
+
+    @property
+    def service_key(self) -> tuple[int, int, Fraction, Fraction]:
+        """Sort key for greedy service: type rank, priority (desc), CO2, distance."""
+        rank = TYPE_RANK.get(self.type, UNKNOWN_TYPE_RANK)
+        return (rank, -self.priority, self.total_co2, self.total_distance)
+
+
+Graph = dict[str, list[tuple[str, Fraction, Fraction]]]
+
+
+@dataclass(frozen=True)
+class Problem:
+    nodes: dict[str, Node]
+    graph: Graph
+    vehicles: list[Vehicle]
+    demands: list[Demand]
+
+    @property
+    def warehouse(self) -> str:
+        for node in self.nodes.values():
+            if node.type == "W":
+                return node.id
+        raise ValueError("no warehouse node (type 'W') in nodes.csv")
+
+
+def _read_rows(path: Path) -> list[dict[str, str]]:
+    if not path.exists():
+        raise FileNotFoundError(f"input file not found: {path}")
+    with path.open(encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def load_problem(data_dir: Path) -> Problem:
+    """Read the four CSV files of the task."""
+    nodes = {
+        row["id"]: Node(row["id"], row["type"], Fraction(row["open"]), Fraction(row["close"]))
+        for row in _read_rows(data_dir / "nodes.csv")
     }
+    graph: Graph = defaultdict(list)
+    for row in _read_rows(data_dir / "roads.csv"):
+        if row["blocked"] != "0":
+            continue
+        a, b = row["from"], row["to"]
+        distance, factor = Fraction(row["distance"]), Fraction(row["co2_factor"])
+        graph[a].append((b, distance, factor))
+        graph[b].append((a, distance, factor))
+    vehicles = [
+        Vehicle(
+            row["id"],
+            Fraction(row["capacity"]),
+            Fraction(row["fuel_limit"]),
+            Fraction(row["speed"]),
+            int(row["cooling"]),
+        )
+        for row in _read_rows(data_dir / "vehicles.csv")
+    ]
+    demands = [
+        Demand(
+            row["node"],
+            Fraction(row["water"]),
+            Fraction(row["food"]),
+            Fraction(row["med"]),
+            int(row["priority"]),
+            Fraction(row["expiry_hours"]),
+        )
+        for row in _read_rows(data_dir / "demand.csv")
+    ]
+    return Problem(nodes, dict(graph), vehicles, demands)
 
-# Try all assignments, prioritize by hospital > school > residential, then priority, then CO2, then distance
-results = []
-for demand in demands:
-    best = None
-    for vehicle in vehicles:
-        res = can_serve(demand, vehicle)
-        if res:
-            if (not best or
-                (res['priority'] > best['priority']) or
-                (res['priority'] == best['priority'] and res['type'] < best['type']) or
-                (res['priority'] == best['priority'] and res['type'] == best['type'] and res['total_co2'] < best['total_co2']) or
-                (res['priority'] == best['priority'] and res['type'] == best['type'] and res['total_co2'] == best['total_co2'] and res['total_distance'] < best['total_distance'])):
-                best = res
-    if best:
-        results.append(best)
 
-# Greedily select destinations under CO2 limit, prioritizing by hospital > school > residential, then priority, then CO2, then distance
-def type_order(t):
-    mapping = {'H': 0, 'S': 1, 'R': 2}
-    return mapping.get(t, 99)  # Unknown types go last
-results.sort(key=lambda x: (type_order(x['type']), -x['priority'], x['total_co2'], x['total_distance']))
+def shortest_paths(graph: Graph, source: str) -> dict[str, tuple[Fraction, Fraction]]:
+    """Single-source Dijkstra on (distance, co2) compared lexicographically.
 
-served = []
-total_co2 = 0
-for r in results:
-    if total_co2 + r['total_co2'] <= CO2_LIMIT:
-        served.append(r)
-        total_co2 += r['total_co2']
+    Returns ``{node: (distance, co2)}`` for every node reachable from ``source``.
+    Stale heap entries are skipped instead of being expanded again.
+    """
+    zero = Fraction(0)
+    best: dict[str, tuple[Fraction, Fraction]] = {source: (zero, zero)}
+    heap: list[tuple[Fraction, Fraction, str]] = [(zero, zero, source)]
+    while heap:
+        dist, co2, u = heapq.heappop(heap)
+        if (dist, co2) > best[u]:
+            continue  # stale entry
+        for v, d, factor in graph.get(u, ()):
+            candidate = (dist + d, co2 + d * factor)
+            if v not in best or candidate < best[v]:
+                best[v] = candidate
+                heapq.heappush(heap, (*candidate, v))
+    return best
 
-print(len(served))
+
+def evaluate(
+    demand: Demand,
+    vehicle: Vehicle,
+    node: Node,
+    path_cost: tuple[Fraction, Fraction],
+) -> Assignment | None:
+    """Return the assignment of ``vehicle`` to ``demand`` or ``None`` if infeasible.
+
+    ``path_cost`` is the (distance, co2) of the shortest path to ``node``.
+    """
+    trips = math.ceil(demand.total / vehicle.capacity)
+    if demand.med > 0 and vehicle.cooling != 1:
+        return None
+    dist, co2 = path_cost
+    one_way_time = dist / vehicle.speed
+    if demand.med > 0 and one_way_time > demand.expiry_hours:
+        return None
+    first_arrival = max(node.open, 0)
+    last_arrival = first_arrival + (trips - 1) * (2 * one_way_time)
+    if last_arrival > node.close:
+        return None
+    total_distance = 2 * dist * trips
+    if total_distance > vehicle.fuel_limit:
+        return None
+    return Assignment(
+        node=node.id,
+        type=node.type,
+        vehicle=vehicle.id,
+        trips=trips,
+        priority=demand.priority,
+        total_distance=total_distance,
+        total_co2=2 * co2 * trips,
+    )
+
+
+def best_assignments(problem: Problem) -> list[Assignment]:
+    """Pick, for each demand, the feasible vehicle with the lowest (CO2, distance)."""
+    costs = shortest_paths(problem.graph, problem.warehouse)  # computed once
+    chosen = []
+    for demand in problem.demands:
+        cost = costs.get(demand.node)
+        if cost is None:
+            continue  # unreachable from the warehouse
+        node = problem.nodes.get(demand.node)
+        if node is None:
+            raise ValueError(f"demand node {demand.node!r} is missing from nodes.csv")
+        options = [
+            a for vehicle in problem.vehicles if (a := evaluate(demand, vehicle, node, cost))
+        ]
+        if options:
+            # min() keeps the first vehicle (file order) among equal keys.
+            chosen.append(min(options, key=lambda a: (a.total_co2, a.total_distance)))
+    return chosen
+
+
+def greedy_service(assignments: Iterable[Assignment], co2_limit: Fraction) -> list[Assignment]:
+    """Serve destinations in priority order while the total CO2 stays within the limit."""
+    served, total = [], Fraction(0)
+    for assignment in sorted(assignments, key=lambda a: a.service_key):
+        if total + assignment.total_co2 <= co2_limit:
+            served.append(assignment)
+            total += assignment.total_co2
+    return served
+
+
+def solve(data_dir: Path, co2_limit: Fraction = DEFAULT_CO2_LIMIT) -> int:
+    """Return the number of destinations served."""
+    problem = load_problem(data_dir)
+    return len(greedy_service(best_assignments(problem), co2_limit))
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Annex 6 logistics solver")
+    parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
+    parser.add_argument("--co2-limit", type=Fraction, default=DEFAULT_CO2_LIMIT)
+    args = parser.parse_args(argv)
+    try:
+        print(solve(args.data_dir, args.co2_limit))
+    except (FileNotFoundError, ValueError, KeyError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
